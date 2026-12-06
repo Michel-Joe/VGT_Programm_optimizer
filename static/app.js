@@ -2,6 +2,8 @@ import {assignment,actionEnd,afterActionPlacement,forPerson,personActions,clone,
 import {writerView,setupView,momentRows,selectionDetail,chiefLabel} from './writer.js';
 import {freeSequence,durationText,parseDuration,sequenceText,parseSequence,sequenceLines,scaleSequence} from './exercise.js';
 import {stationKinds,sizes,stationSvg,copyStation} from './equipment.js';
+import {sideRows,sideExtra,sideSequence} from './sidepost.js';
+import {moveStations,alignStations,stationsInRect} from './layout_selection.js';
 import {overviewView,peopleViewNew} from './overview.js';
 
 const $ = s => document.querySelector(s);
@@ -21,7 +23,7 @@ const icons = {
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]||icons.grid}</svg>`;
 const kinds = {apparatus:'Am Barren', side:'Nebenposten', travel:'Weg / Wechsel', pose:'Formation'};
 const colors = ['#217c70','#de9150','#6273bc','#c66586','#4d96b8','#908347','#966bb6','#b76b53'];
-const state = {project:null, revision:0, report:null, tab:'program', section:'', person:'', beat:0, selected:null, selectedStation:'', copiedStation:null, pasteCount:0, showPaths:true, floorMode:'view', transition:'linear', playing:false, status:'Laden …', history:[], future:[], version:0, savedVersion:0, saving:false, timer:null, audioUrl:null, audioReady:false, zoom:30};
+const state = {project:null, revision:0, report:null, tab:'program', section:'', person:'', beat:0, selected:null, selectedStation:'', selectedStations:[], copiedStation:null, pasteCount:0, showPaths:true, floorMode:'view', transition:'linear', playing:false, status:'Laden …', history:[], future:[], version:0, savedVersion:0, saving:false, timer:null, audioUrl:null, audioReady:false, zoom:30};
 const audio = $('#audio');
 let drag = null, frameRequest = null, playbackOrigin = null;
 state.positionEdit=null;
@@ -92,7 +94,7 @@ function floorSvg() {
   ${Array.from({length:Math.floor(p.floor.width/2)+1},(_,i)=>`<text x="${i*80}" y="-7" text-anchor="middle" class="dimension">${i*2}</text>`).join('')}
   ${Array.from({length:Math.floor(p.floor.height/2)+1},(_,i)=>`<text x="-9" y="${i*80+3}" text-anchor="end" class="dimension">${i*2}</text>`).join('')}
   <g id="paths">${pathMarkup}</g>
-  ${p.stations.map(s=>stationSvg(s,state.tab==='setup'&&state.selectedStation===s.id)).join('')}
+  ${p.stations.map(s=>stationSvg(s,state.tab==='setup'&&state.selectedStations.includes(s.id))).join('')}
   <g id="person-dots">${p.people.map((person,i)=>{const xy=positionAt(person,state.beat);return `<g class="person-dot ${state.person&&state.person!==person.id?'dimmed':''}" transform="translate(${xy.x*40} ${xy.y*40})" data-drag="person" data-id="${esc(person.id)}"><circle r="12" fill="${person.color}" stroke="white" stroke-width="3"/><text text-anchor="middle" dy="4" fill="white" class="dot-number">${i+1}</text><text class="chief-star" data-person="${esc(person.id)}" visibility="hidden" x="15" y="-12" text-anchor="middle" fill="#9d6f18" font-size="20">★</text><text class="dot-name" y="26" text-anchor="middle">${esc(person.name)}</text><title>${esc(person.name)}</title></g>`;}).join('')}</g><path d="M${w/2-65} ${h+19}h130" stroke="#b0bbae"/><text x="${w/2}" y="${h+34}" text-anchor="middle" class="audience-label">PUBLIKUM / FRONT</text></svg>`;
 }
 function inspectorView() {
@@ -183,16 +185,45 @@ function readCues(form,length) {
 }
 function readElements(form) {return [...form.querySelectorAll('.element-edit')].map(row=>({name:row.querySelector('.element-name').value.trim(),countable:row.querySelector('.element-countable').checked}));}
 function readAssignments(form){
-  return [...form.querySelectorAll('.assignment-row')].map(row=>({person_id:row.dataset.person,station_id:row.querySelector('[name="seat_station"]').value,offset:Number(row.querySelector('[name="seat_offset"]').value),place:row.querySelector('[name="seat_place"]').checked}));
+  return [...form.querySelectorAll('.assignment-row')].map(row=>({person_id:row.dataset.person,station_id:row.querySelector('[name="seat_station"]').value,offset:Number(row.querySelector('[name="seat_offset"]').value),place:row.querySelector('[name="seat_place"]')?.checked||false}));
 }
 function syncAssignmentRows(){
-  const form=$('#editor form[data-form="action"]');if(!form)return;
+  const form=$('#editor form[data-form="action"],#editor form[data-form="side"]');if(!form)return;
   readAssignments(form).forEach(seat=>state.assignmentDraft[seat.person_id]=seat);
   const people=[...form.querySelectorAll('[name="people"]:checked')].map(x=>x.value),p=state.project;
   $('#assignment-rows').innerHTML=people.map(id=>{
     const person=p.people.find(x=>x.id===id),seat=state.assignmentDraft[id]||assignment(state.editingAction,id);
-    return `<div class="assignment-row" data-person="${esc(id)}"><b>${esc(person.name)}</b><label>Gerät<select name="seat_station" aria-label="Gerät für ${esc(person.name)}">${option('','Freie Fläche',seat.station_id)}${p.stations.map(s=>option(s.id,s.name,seat.station_id)).join('')}</select></label><label>Versatz (Schläge)<input name="seat_offset" aria-label="Startversatz für ${esc(person.name)}" type="number" min="0" max="4096" step=".25" required value="${seat.offset}"></label><label class="inline-check"><input type="checkbox" name="seat_place" ${seat.place?'checked':''}>Position setzen</label></div>`;
+    return `<div class="assignment-row" data-person="${esc(id)}"><b>${esc(person.name)}</b><label>Gerät<select name="seat_station" aria-label="Gerät für ${esc(person.name)}">${option('','Freie Fläche',seat.station_id)}${p.stations.map(s=>option(s.id,s.name,seat.station_id)).join('')}</select></label><label>Versatz (Schläge)<input name="seat_offset" aria-label="Startversatz für ${esc(person.name)}" type="number" min="0" max="4096" step=".25" required value="${seat.offset}"></label>${form.dataset.form==='side'?'':`<label class="inline-check"><input type="checkbox" name="seat_place" ${seat.place?'checked':''}>Position setzen</label>`}</div>`;
   }).join('');
+}
+function sideStepRow(c={beat:0,text:'',station_id:''}){
+  const p=state.project;
+  return `<div class="side-step-edit"><label>Schlag<input class="side-beat" type="number" min="1" step=".25" value="${c.beat+1}" aria-label="Schlag des Nebenpostens" required></label><label>Auftrag<input class="side-text" value="${esc(c.text)}" placeholder="z. B. Landung, Rolle, halten" aria-label="Auftrag auf Schlag ${c.beat+1}"></label><label>Zielgerät<select class="side-station" aria-label="Zielgerät auf Schlag ${c.beat+1}">${option('','Kein Zielgerät',c.station_id)}${p.stations.map(s=>option(s.id,s.name,c.station_id)).join('')}</select></label><label class="side-place"><input class="side-place-input" type="checkbox">Position setzen</label>${btn('remove-row','×','small-button','aria-label="Schritt entfernen"')}<small class="side-position-warning"></small></div>`;
+}
+function readSideSteps(form,length){
+  const rows=[...form.querySelectorAll('.side-step-edit')].map(row=>({beat:Number(row.querySelector('.side-beat').value)-1,text:row.querySelector('.side-text').value.trim(),station_id:row.querySelector('.side-station').value,place:row.querySelector('.side-place-input').checked})).filter(c=>c.text||c.station_id||c.place);
+  if(!rows.length)throw new Error('Mindestens einen Schritt für den Nebenposten eintragen.');
+  if(rows.some(c=>!c.text))throw new Error('Jeder verwendete Schritt benötigt einen kurzen Auftrag.');
+  if(rows.some(c=>!Number.isFinite(c.beat)||!Number.isInteger(c.beat*4)||c.beat<0||c.beat>=length))throw new Error('Schritte müssen innerhalb der Dauer auf Viertelschlägen liegen.');
+  if(new Set(rows.map(c=>c.beat)).size!==rows.length)throw new Error('Pro Schlag nur einen Schritt eintragen.');
+  if(rows.some(c=>c.place&&!c.station_id))throw new Error('Zum Setzen einer Position zuerst ein Zielgerät wählen.');
+  return rows.sort((a,b)=>a.beat-b.beat);
+}
+function refreshSideEditor(){
+  const form=$('#editor form[data-form="side"]');if(!form)return;
+  const p=state.project,section=sections(p).find(s=>s.id===form.querySelector('[name="section_id"]').value);
+  const hint=form.querySelector('#side-boundary'),extend=hint.querySelector('[name="extend_section"]')?.checked;hint.innerHTML='';
+  try{const length=parseDuration(form.querySelector('[name="duration_text"]').value),start=Number(form.querySelector('[name="start"]').value)-1,offset=Math.max(0,...readAssignments(form).map(a=>a.offset)),end=start+length+offset;
+    if(end>section.beats)hint.innerHTML=`<label class="inline-check"><input type="checkbox" name="extend_section" ${extend?'checked':''}> Abschnitt auf ${esc(durationText(end))} verlängern</label>`;
+    form.querySelectorAll('.side-step-edit').forEach(row=>{const place=row.querySelector('.side-place-input'),station=row.querySelector('.side-station').value,beat=Number(row.querySelector('.side-beat').value)-1;const absolute=section.start+start+beat;const count=readAssignments(form).filter(seat=>p.people.find(person=>person.id===seat.person_id)?.frames.some(f=>f.beat===absolute+seat.offset)).length;row.querySelector('.side-position-warning').textContent=place.checked?(station?`${count?`${count} bestehende Positionspunkte werden ersetzt. `:''}Positionen gelten für alle gewählten Turnenden.`:'Zielgerät wählen.') :'';});
+  }catch(error){hint.textContent=error.message;}
+}
+function sideEditor(id='',draft=null){
+  const p=state.project,old=p.actions.find(a=>a.id===id),current=currentSection(),a=old||{id:'',title:'Abgang / Nebenposten',section_id:current.id,start:clamp(snap(state.beat-current.start),0,current.beats-.25),length:4,people:state.person?[state.person]:[],leader_id:'',station_id:'',part_id:'',note:'',sequence:'',cues:[],assignments:[],...draft};
+  state.editingAction=clone(a);state.assignmentDraft=Object.fromEntries(a.people.map(personId=>[personId,{...assignment(a,personId),place:false}]));
+  const rows=old?sideRows(a):Array.from({length:4},(_,beat)=>({beat,text:'',station_id:''}));
+  showModal(old?'Nebenposten bearbeiten':'Nebenposten planen',`${field('Bezeichnung','title',a.title,'text','required maxlength="200"')}<div class="form-grid">${field('Dauer','duration_text',durationText(a.length),'text','required placeholder="1x4 oder 1x8"')}${field('Startschlag im Abschnitt','start',a.start+1,'number','min="1" step=".25" required')}</div><div class="side-steps-heading"><h3>Schlagfolge</h3>${btn('add-side-step','+ Schlag','outline')}</div><div id="side-step-rows">${rows.map(sideStepRow).join('')}</div><p class="field-help">Nur ausgefüllte Schritte werden gespeichert. Ein Zielgerät ist optional. „Position setzen“ trägt für die ausgewählten Turnenden auf diesem Schlag einen Hallenpunkt am Gerätezentrum ein.</p><div id="side-boundary"></div><details class="exercise-fold" open><summary>Turnende & Startversatz</summary><div class="people-checkboxes">${p.people.map(person=>`<label><input type="checkbox" name="people" value="${esc(person.id)}" ${a.people.includes(person.id)?'checked':''}><i style="background:${person.color}"></i>${esc(person.name)}</label>`).join('')}</div><div id="assignment-rows"></div></details><details class="exercise-fold"><summary>Weitere Angaben</summary>${selectField('Abschnitt','section_id',p.sections.map(s=>option(s.id,s.name,a.section_id)).join(''))}${selectField('Chef','leader_id',option('','Noch offen',a.leader_id||'')+p.people.filter(person=>a.people.includes(person.id)).map(person=>option(person.id,person.name,a.leader_id)).join(''))}${textArea('Zusatztext ohne Schlag','extra',sideExtra(a))}${textArea('Bemerkung','note',a.note)}</details>`,'side',id,old?btn('delete-action','Nebenposten löschen','danger text-button',`data-id="${esc(id)}"`):'');
+  syncAssignmentRows();refreshSideEditor();
 }
 function simpleSequenceFields(item,length) {
   return `<div class="exercise-duration"><label>Dauer<input name="duration_text" value="${esc(durationText(length))}" required aria-describedby="duration-help"></label><div class="duration-presets">${[1,2,3,4].map(n=>btn('duration-preset',`${n} × 8`,'small-button',`data-length="${n*8}"`)).join('')}</div><span id="duration-help">${length} Schläge</span></div>
@@ -269,6 +300,7 @@ function stationEditor(id='') {
   showModal(id?'Gerät / Posten bearbeiten':'Gerät / Posten hinzufügen',`${field('Bezeichnung','name',s.name,'text','required')}${selectField('Typ','kind',Object.entries(stationKinds).map(([v,label])=>option(v,label,s.kind)).join(''))}<div class="form-grid">${field('X-Mittelpunkt (m)','x',s.x,'number',`min="0" max="${state.project.floor.width}" step="0.1" required`)}${field('Y-Mittelpunkt (m)','y',s.y,'number',`min="0" max="${state.project.floor.height}" step="0.1" required`)}${field('Reale Breite (m)','width',s.width||sizes[s.kind][0],'number','min=".2" max="12" step=".05" required')}${field('Reale Tiefe (m)','depth',s.depth||sizes[s.kind][1],'number','min=".2" max="12" step=".05" required')}${field('Drehung (°)','rotation',s.rotation,'number','min="-360" max="360" step="5" required')}</div><label class="inline-check"><input type="checkbox" name="measured" ${s.measured?'checked':''}> Breite und Tiefe vor Ort gemessen / bestätigt</label><p class="field-help">Die Vorgabemasse sind nur Beispiele. Miss die tatsächliche Grundfläche inklusive benötigter Matten separat aus. Der Mittelpunkt und die Drehung bestimmen den massgetreuen Grundriss im PDF.</p>`,'station',id,id?btn('delete-station','Posten löschen','danger text-button',`data-id="${esc(id)}"`):'');
 }
 function copySelectedStation(){
+  if(state.selectedStations.length!==1){toast('Zum Kopieren genau ein Gerät auswählen.');return;}
   const selected=state.project.stations.find(s=>s.id===state.selectedStation);
   if(!selected){toast('Wähle zuerst ein Gerät auf der Fläche oder in der Liste.');return;}
   state.copiedStation=clone(selected);state.pasteCount=0;toast(`${selected.name} kopiert. Mit Ctrl+V einfügen.`);renderMain();
@@ -277,7 +309,7 @@ function pasteStation(){
   if(!state.copiedStation){toast('Kopiere zuerst ein Gerät mit Ctrl+C.');return;}
   if(state.project.stations.length>=100){toast('Höchstens 100 Geräte pro Programm.');return;}
   const id=uid('b');
-  if(mutate(p=>{p.stations.push(copyStation(p,state.copiedStation,id,state.pasteCount+1));state.selectedStation=id;state.pasteCount++;}))toast('Gerät dupliziert und leicht versetzt. Position bei Bedarf ziehen.');
+  if(mutate(p=>{p.stations.push(copyStation(p,state.copiedStation,id,state.pasteCount+1));state.selectedStation=id;state.selectedStations=[id];state.pasteCount++;}))toast('Gerät dupliziert und leicht versetzt. Position bei Bedarf ziehen.');
 }
 function personEditor(id='') {
   const p=state.project.people.find(p=>p.id===id)||{name:'',color:colors[state.project.people.length%colors.length]};
@@ -298,7 +330,20 @@ $('#editor').addEventListener('submit',event=>{
   const str=k=>String(data.get(k)||'').trim(),num=k=>Number(data.get(k));
   try {
     let change;
-    if(type==='action') {
+    if(type==='side'){
+      const length=parseDuration(str('duration_text')),start=num('start')-1,s=state.project.sections.find(s=>s.id===str('section_id'));
+      const people=data.getAll('people'),seats=readAssignments(form),end=start+length+Math.max(0,...seats.map(x=>x.offset));
+      if(!people.length)throw new Error('Wähle mindestens eine Person.');
+      if(!Number.isFinite(start)||start<0||!Number.isInteger(start*4))throw new Error('Startschlag ist ungültig.');
+      if(seats.some(x=>!Number.isFinite(x.offset)||x.offset<0||!Number.isInteger(x.offset*4)))throw new Error('Startversatz in Viertelschlägen eingeben.');
+      if(end>s.beats&&!data.has('extend_section'))throw new Error('Nebenposten reicht über den Abschnitt hinaus. Verlängerung bestätigen.');
+      if(end>4096)throw new Error('Abschnitt zu lang.');
+      if(str('leader_id')&&!people.includes(str('leader_id')))throw new Error('Chef muss bei diesem Nebenposten mitmachen.');
+      const steps=readSideSteps(form,length),cues=steps.map(({place,...step})=>step),a={id:id||uid('a'),title:str('title'),section_id:s.id,start,length,kind:'side',station_id:seats[0]?.station_id||'',people,leader_id:str('leader_id'),part_id:state.editingAction.part_id||'',note:str('note'),sequence:sideSequence(cues,str('extra')),cues,elements:[],assignments:seats.map(({place,...seat})=>seat)};
+      change=p=>{if(end>s.beats)resizeSection(p,s.id,end);if(id)p.actions[p.actions.findIndex(x=>x.id===id)]=a;else p.actions.push(a);const global=sections(p).find(x=>x.id===s.id).start+start;
+        for(const step of steps.filter(x=>x.place)){const station=p.stations.find(x=>x.id===step.station_id);for(const seat of seats){const person=p.people.find(x=>x.id===seat.person_id);setFrame(person,global+seat.offset+step.beat,station.x,station.y,'linear');}}
+        state.selected=a.id;state.section=s.id;state.beat=global;};
+    } else if(type==='action') {
       const length=parseDuration(str('duration_text')),start=num('start')-1,s=state.project.sections.find(s=>s.id===str('section_id'));
       const seats=readAssignments(form),end=start+length+Math.max(0,...seats.map(x=>x.offset));
       if(seats.some(x=>!Number.isFinite(x.offset)||x.offset<0||!Number.isInteger(x.offset*4)))throw new Error('Startversatz in nichtnegativen Viertelschlägen eingeben.');
@@ -346,9 +391,10 @@ document.addEventListener('click',async event=>{
   if(action==='tab'){pause();state.floorMode='view';state.tab=id;render();}
   else if(action==='setup'){pause();state.floorMode='view';state.tab='setup';render();}
   else if(action==='back-writing'){state.floorMode='view';state.tab='program';render();}
-  else if(action==='toggle-layout'){state.floorMode=state.floorMode==='layout'?'view':'layout';renderMain();}
-  else if(action==='edit-station'){state.selectedStation=id;stationEditor(id);}
-  else if(action==='select-station'){state.selectedStation=id;renderMain();}
+  else if(action==='toggle-layout'){state.floorMode=state.floorMode==='layout'?'view':'layout';if(state.floorMode!=='layout'){state.selectedStations=[];state.selectedStation='';}renderMain();}
+  else if(action==='edit-station'){state.selectedStation=id;state.selectedStations=[id];stationEditor(id);}
+  else if(action==='select-station'){if(state.tab==='setup'&&state.floorMode==='layout'&&event.shiftKey){state.selectedStations=state.selectedStations.includes(id)?state.selectedStations.filter(x=>x!==id):[...state.selectedStations,id];}else state.selectedStations=[id];state.selectedStation=state.selectedStations.at(-1)||'';renderMain();}
+  else if(action==='align-horizontal'||action==='align-vertical'){if(state.floorMode==='layout'&&state.selectedStations.length>=2)mutate(p=>alignStations(p,state.selectedStations,action==='align-horizontal'?'horizontal':'vertical'));}
   else if(action==='copy-station')copySelectedStation();
   else if(action==='paste-station')pasteStation();
   else if(action==='unlock-positions')beginPositionEdit();
@@ -360,11 +406,10 @@ document.addEventListener('click',async event=>{
   else if(action==='write-person'){state.person=id;actionEditor();}
   else if(action==='section'){pause();state.section=id;state.selected=null;seek(sections(p).find(s=>s.id===id).start);renderMain();}
   else if(action==='new-action')actionEditor();
-  else if(action==='new-side-action')actionEditor('','',{title:'Nebenposten / Weg',kind:'side',length:1,people:[],station_id:p.stations.find(s=>s.kind.startsWith('mat')||s.kind==='side')?.id||''});
+  else if(action==='new-side-action')sideEditor();
   else if(action==='side-after'){
     const source=p.actions.find(a=>a.id===id),placement=afterActionPlacement(p,source);
-    const station=p.stations.find(s=>s.kind.startsWith('mat')||s.kind==='side');
-    actionEditor('','',{title:'Abgang / Nebenposten',kind:'side',section_id:placement.section_id,start:placement.start,length:1,people:[...source.people],leader_id:'',station_id:station?.id||'',sequence:'1 Schritt über Matte'});
+    sideEditor('',{section_id:placement.section_id,start:placement.start,people:[...source.people]});
   }
   else if(action==='add-in-section'){state.section=id;seek(sections(p).find(s=>s.id===id).start);actionEditor();}
   else if(action==='pdf'){
@@ -375,7 +420,7 @@ document.addEventListener('click',async event=>{
     await save();if(state.saving||state.savedVersion!==state.version){toast('Vor dem PDF-Export bitte das Speichern abschliessen.');return;}
     try{const query=new URLSearchParams({beat:String(state.beat),person:state.person,paths:state.showPaths?'1':'0'});const response=await fetch('/api/layout.pdf?'+query);if(!response.ok){const data=await response.json();throw new Error(data.error);}download(`${safeName(p.name)}-hallenplan-schlag-${state.beat+1}.pdf`,await response.blob(),'application/pdf');}catch(error){toast(error.message);}
   }
-  else if(action==='edit-action')actionEditor(id);
+  else if(action==='edit-action'||action==='edit-side'){p.actions.find(a=>a.id===id)?.kind==='side'?sideEditor(id):actionEditor(id);}
   else if(action==='select-action'){const a=p.actions.find(a=>a.id===id);state.selected=id;state.section=a.section_id;seek(globalActions(p).find(a=>a.id===id).globalStart);renderMain();}
   else if(action==='clear-selection'){state.selected=null;renderMain();}
   else if(action==='new-section')sectionEditor();
@@ -393,9 +438,10 @@ document.addEventListener('click',async event=>{
   else if(action==='settings')settingsEditor();
   else if(action==='close-modal'){$('#editor').close();renderMain();}
   else if(action==='add-cue')$('#cue-fields').insertAdjacentHTML('beforeend',cueRow());
+  else if(action==='add-side-step'){const rows=[...document.querySelectorAll('#side-step-rows .side-step-edit')],next=rows.length?Number(rows.at(-1).querySelector('.side-beat').value)+1:1;$('#side-step-rows').insertAdjacentHTML('beforeend',sideStepRow({beat:next-1,text:'',station_id:''}));refreshSideEditor();}
   else if(action==='add-element')$('#element-fields').insertAdjacentHTML('beforeend',elementRow());
   else if(action==='add-position')$('#position-fields').insertAdjacentHTML('beforeend',positionRow({beat:snap(state.beat),x:1,y:1,transition:'linear'}));
-  else if(action==='remove-row')target.parentElement.remove();
+  else if(action==='remove-row'){target.parentElement.remove();refreshSideEditor();}
   else if(action==='select-all-people'){document.querySelectorAll('#editor [name=people]').forEach(el=>el.checked=true);syncAssignmentRows();refreshEditorContext();refreshSequenceEditor();}
   else if(action.startsWith('delete-'))handleDelete(action.slice(7),id);
   else if(action==='filter-person'){state.person=state.person===id?'':id;renderMain();}
@@ -411,7 +457,7 @@ document.addEventListener('click',async event=>{
   else if(action==='save') {await save();if(state.savedVersion===state.version){toast('Programmcheck ist aktuell.');renderMain();}}
   else if(action==='new-project') {
     if(confirm('Ein leeres Programm beginnen? Dein aktueller Stand bleibt per Rückgängig und in der lokalen Versionshistorie verfügbar. Sichere ihn bei Bedarf zuerst als JSON.')) {
-      mutate(p=>{p.name='Mein Barrenprogramm';p.people=[];p.actions=[];p.parts=[];p.stations=[];p.sections=[{id:uid('s'),name:'Auftakt',beats:8,bpm:52,note:''}];p.music={name:'',duration:null,offset:0};p.notes='';Object.keys(p.checklist).forEach(k=>p.checklist[k]=false);state.section=p.sections[0].id;state.selected=null;state.selectedStation='';state.copiedStation=null;state.person='';state.beat=0;});clearAudio();$('#editor').close();render();
+      mutate(p=>{p.name='Mein Barrenprogramm';p.people=[];p.actions=[];p.parts=[];p.stations=[];p.sections=[{id:uid('s'),name:'Auftakt',beats:8,bpm:52,note:''}];p.music={name:'',duration:null,offset:0};p.notes='';Object.keys(p.checklist).forEach(k=>p.checklist[k]=false);state.section=p.sections[0].id;state.selected=null;state.selectedStation='';state.selectedStations=[];state.copiedStation=null;state.person='';state.beat=0;});clearAudio();$('#editor').close();render();
     }
   } else if(action==='help')help();
 });
@@ -422,7 +468,7 @@ function handleDelete(type,id) {
   const ok=mutate(p=>{
     if(type==='action'){p.actions=p.actions.filter(a=>a.id!==id);state.selected=null;}
     if(type==='part'){p.parts=p.parts.filter(a=>a.id!==id);p.actions.forEach(a=>{if(a.part_id===id)a.part_id='';});}
-    if(type==='station'){p.stations=p.stations.filter(s=>s.id!==id);if(state.selectedStation===id)state.selectedStation='';p.actions.forEach(a=>{if(a.station_id===id)a.station_id='';a.assignments?.forEach(x=>{if(x.station_id===id)x.station_id='';});});}
+    if(type==='station'){p.stations=p.stations.filter(s=>s.id!==id);if(state.selectedStation===id)state.selectedStation='';state.selectedStations=state.selectedStations.filter(x=>x!==id);p.actions.forEach(a=>{if(a.station_id===id)a.station_id='';a.assignments?.forEach(x=>{if(x.station_id===id)x.station_id='';});a.cues?.forEach(c=>{if(c.station_id===id)c.station_id='';});});}
     if(type==='person'){p.people=p.people.filter(x=>x.id!==id);p.actions.forEach(a=>{a.people=a.people.filter(x=>x!==id);if(a.assignments)a.assignments=a.assignments.filter(x=>x.person_id!==id);if(a.leader_id===id)a.leader_id='';});p.actions=p.actions.filter(a=>a.people.length);if(state.person===id)state.person='';}
     if(type==='section'){
       if(p.sections.length===1)throw new Error('Mindestens ein Abschnitt muss bestehen bleiben.');
@@ -435,8 +481,9 @@ function handleDelete(type,id) {
 }
 document.addEventListener('change',event=>{
   const el=event.target;
-  if(el.closest('#editor form[data-form="action"]')&&el.name==='people')syncAssignmentRows();
-  if(el.closest('.assignment-row')){readAssignments($('#editor form')).forEach(seat=>state.assignmentDraft[seat.person_id]=seat);refreshEditorContext();refreshSequenceEditor();}
+  if(el.closest('#editor form[data-form="action"],#editor form[data-form="side"]')&&el.name==='people'){syncAssignmentRows();if(el.closest('[data-form="side"]')){const form=el.closest('form'),leader=form.querySelector('[name="leader_id"]'),selected=leader.value;leader.innerHTML=option('','Noch offen',selected)+state.project.people.filter(person=>[...form.querySelectorAll('[name="people"]:checked')].some(x=>x.value===person.id)).map(person=>option(person.id,person.name,selected)).join('');refreshSideEditor();}}
+  if(el.closest('.assignment-row')){readAssignments($('#editor form')).forEach(seat=>state.assignmentDraft[seat.person_id]=seat);refreshEditorContext();refreshSequenceEditor();refreshSideEditor();}
+  if(el.closest('#editor form[data-form="side"]'))refreshSideEditor();
   if(el.closest('#editor form[data-form="station"]')&&el.name==='kind'){
     const form=el.closest('form');form.querySelector('[name="width"]').value=sizes[el.value][0];form.querySelector('[name="depth"]').value=sizes[el.value][1];
     form.querySelector('[name="measured"]').checked=false;
@@ -454,7 +501,7 @@ document.addEventListener('change',event=>{
   if(el.id==='scrubber')seek(Number(el.value),true);
   if(el.dataset.check)mutate(p=>p.checklist[el.dataset.check]=el.checked);
 });
-document.addEventListener('input',event=>{if(event.target.id==='scrubber')seek(Number(event.target.value),false);if(event.target.id==='beat-input'&&event.target.value&&event.target.validity.valid)seek(snap(Number(event.target.value)-1),false);if(event.target.closest('#editor')&&['duration_text','sequence'].includes(event.target.name))refreshSequenceEditor();});
+document.addEventListener('input',event=>{if(event.target.id==='scrubber')seek(Number(event.target.value),false);if(event.target.id==='beat-input'&&event.target.value&&event.target.validity.valid)seek(snap(Number(event.target.value)-1),false);if(event.target.closest('#editor')&&['duration_text','sequence'].includes(event.target.name))refreshSequenceEditor();if(event.target.closest('#editor form[data-form="side"]'))refreshSideEditor();});
 $('#editor').addEventListener('invalid',event=>{let el=event.target.parentElement;while(el&&el!==$('#editor')){if(el.tagName==='DETAILS')el.open=true;el=el.parentElement;}},true);
 function seek(beat,follow=true) {
   if(state.positionEdit)return;
@@ -498,7 +545,7 @@ $('#import-file').addEventListener('change',async event=>{
     if(!confirm('Dieses Projekt laden und den aktuellen Stand ersetzen? Bei Bedarf zuerst das aktuelle Projekt als JSON sichern.'))return;
     await save();if(state.saving||state.savedVersion!==state.version)throw new Error('Speichern zuerst abschliessen oder den Speicherkonflikt lösen.');
     const response=await fetch('/api/project',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project,revision:state.revision})});const result=await response.json();if(!response.ok)throw new Error(result.error);
-    const old=clone(state.project);clearAudio();state.project=project;state.revision=result.revision;state.report=result.report;state.history.push(old);state.future=[];state.section=project.sections[0].id;state.person='';state.selected=null;state.selectedStation='';state.copiedStation=null;state.beat=0;state.status='Lokal gespeichert';$('#editor').close();render();toast('Projekt importiert.');
+    const old=clone(state.project);clearAudio();state.project=project;state.revision=result.revision;state.report=result.report;state.history.push(old);state.future=[];state.section=project.sections[0].id;state.person='';state.selected=null;state.selectedStation='';state.selectedStations=[];state.copiedStation=null;state.beat=0;state.status='Lokal gespeichert';$('#editor').close();render();toast('Projekt importiert.');
   }catch(error){toast(`Import fehlgeschlagen: ${error.message}`);}
 });
 function safeName(name){return name.replace(/[^a-zA-Z0-9äöüÄÖÜ_-]+/g,'-');}
@@ -510,8 +557,8 @@ function exportCsv() {
   const encode=v=>'"'+String(v).replace(/^[=+@\-\t\r]/,"'$&").replace(/"/g,'""')+'"';
   download(`${safeName(p.name)}-ablauf.csv`,'\uFEFF'+rows.map(r=>r.map(encode).join(';')).join('\r\n'),'text/csv;charset=utf-8');
 }
-function undo(){if(!state.history.length)return;pause();state.future.push(clone(state.project));state.project=state.history.pop();state.version++;state.section=state.project.sections.some(s=>s.id===state.section)?state.section:state.project.sections[0].id;state.person=state.project.people.some(p=>p.id===state.person)?state.person:'';state.beat=Math.min(state.beat,totalBeats(state.project));state.status='Änderungen werden gespeichert …';render();scheduleSave();}
-document.addEventListener('keydown',event=>{if(state.positionEdit){if(event.key==='Escape'){event.preventDefault();endPositionEdit(false);}return;}if(event.target.matches('input,textarea,select,[contenteditable]')||$('#editor').open)return;if(state.tab==='setup'&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='c'&&state.selectedStation){event.preventDefault();copySelectedStation();return;}if(state.tab==='setup'&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='v'&&state.copiedStation){event.preventDefault();pasteStation();return;}if((event.ctrlKey||event.metaKey)&&event.key==='z'){event.preventDefault();undo();}if(event.code==='Space'&&!event.target.matches('button')){event.preventDefault();state.playing?pause():play();}});
+function undo(){if(!state.history.length)return;pause();state.future.push(clone(state.project));state.project=state.history.pop();state.selectedStations=state.selectedStations.filter(id=>state.project.stations.some(s=>s.id===id));state.selectedStation=state.selectedStations.at(-1)||'';state.version++;state.section=state.project.sections.some(s=>s.id===state.section)?state.section:state.project.sections[0].id;state.person=state.project.people.some(p=>p.id===state.person)?state.person:'';state.beat=Math.min(state.beat,totalBeats(state.project));state.status='Änderungen werden gespeichert …';render();scheduleSave();}
+document.addEventListener('keydown',event=>{if(state.positionEdit){if(event.key==='Escape'){event.preventDefault();endPositionEdit(false);}return;}if(event.target.matches('input,textarea,select,[contenteditable]')||$('#editor').open)return;if(event.key==='Escape'&&state.floorMode==='layout'){state.selectedStations=[];state.selectedStation='';renderMain();return;}if(state.tab==='setup'&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='c'&&state.selectedStations.length===1){event.preventDefault();copySelectedStation();return;}if(state.tab==='setup'&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='v'&&state.copiedStation){event.preventDefault();pasteStation();return;}if((event.ctrlKey||event.metaKey)&&event.key==='z'){event.preventDefault();undo();}if(event.code==='Space'&&!event.target.matches('button')){event.preventDefault();state.playing?pause():play();}});
 $('#editor').addEventListener('cancel',()=>renderMain());
 window.addEventListener('beforeunload',event=>{if(state.savedVersion!==state.version||state.positionEdit?.dirty){event.preventDefault();event.returnValue='';}});
 
@@ -528,13 +575,21 @@ function endPositionEdit(apply){
 }
 document.addEventListener('pointerdown',event=>{
   if(event.button!==0)return;
-  const target=event.target.closest('[data-drag]');if(!target)return;
+  const target=event.target.closest('[data-drag]'),svg=$('#stage');if(!svg||!svg.contains(event.target))return;
+  const matrix=svg.getScreenCTM();if(!matrix)return;
+  const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+  if(!target){
+    if(state.tab==='setup'&&state.floorMode==='layout'){
+      const marquee=document.createElementNS('http://www.w3.org/2000/svg','rect');marquee.setAttribute('class','selection-marquee');marquee.setAttribute('x',point.x);marquee.setAttribute('y',point.y);marquee.setAttribute('width',0);marquee.setAttribute('height',0);svg.append(marquee);
+      drag={type:'marquee',svg,el:marquee,editable:true,startX:point.x,startY:point.y,moved:false,shift:event.shiftKey,x:event.clientX,y:event.clientY};svg.setPointerCapture(event.pointerId);event.preventDefault();
+    }return;
+  }
   const type=target.dataset.drag,id=target.dataset.id;
   const editable=type==='station'?(state.tab==='setup'&&state.floorMode==='layout'):!!state.positionEdit;
-  const svg=$('#stage'),matrix=svg.getScreenCTM();if(!matrix)return;
-  const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+  if(type==='station'&&editable&&event.shiftKey){state.selectedStations=state.selectedStations.includes(id)?state.selectedStations.filter(x=>x!==id):[...state.selectedStations,id];state.selectedStation=state.selectedStations.at(-1)||'';renderMain();event.preventDefault();return;}
+  if(type==='station'&&state.tab==='setup'&&!state.selectedStations.includes(id)){state.selectedStations=[id];state.selectedStation=id;}
   const original=type==='station'?state.project.stations.find(s=>s.id===id):positionAt(state.project.people.find(p=>p.id===id),state.beat);
-  pause();drag={type,id,editable,before:clone(state.project),moved:false,x:event.clientX,y:event.clientY,el:target,svg,offsetX:original.x-point.x/40,offsetY:original.y-point.y/40};
+  pause();drag={type,id,editable,before:clone(state.project),moved:false,x:event.clientX,y:event.clientY,el:target,svg,startX:point.x/40,startY:point.y/40,stationIds:type==='station'?[...state.selectedStations]:[],offsetX:original.x-point.x/40,offsetY:original.y-point.y/40};
   if(editable){target.setPointerCapture(event.pointerId);event.preventDefault();}
 });
 document.addEventListener('pointermove',event=>{
@@ -542,25 +597,35 @@ document.addEventListener('pointermove',event=>{
   if(Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<6&&!drag.moved)return;
   drag.moved=true;const matrix=drag.svg.getScreenCTM();if(!matrix)return;
   const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+  if(drag.type==='marquee'){drag.el.setAttribute('x',Math.min(drag.startX,point.x));drag.el.setAttribute('y',Math.min(drag.startY,point.y));drag.el.setAttribute('width',Math.abs(point.x-drag.startX));drag.el.setAttribute('height',Math.abs(point.y-drag.startY));return;}
+  if(drag.type==='station'){
+    for(const station of drag.before.stations.filter(s=>drag.stationIds.includes(s.id))){const current=state.project.stations.find(s=>s.id===station.id);current.x=station.x;current.y=station.y;}
+    moveStations(state.project,drag.stationIds,point.x/40-drag.startX,point.y/40-drag.startY);
+    for(const station of state.project.stations.filter(s=>drag.stationIds.includes(s.id)))drag.svg.querySelectorAll('.stage-station').forEach(el=>{if(el.dataset.id===station.id)el.setAttribute('transform',`translate(${station.x*40} ${station.y*40})`);});
+    return;
+  }
   const x=Math.round(clamp(point.x/40+drag.offsetX,0,state.project.floor.width)*10)/10;
   const y=Math.round(clamp(point.y/40+drag.offsetY,0,state.project.floor.height)*10)/10;
-  if(drag.type==='station')Object.assign(state.project.stations.find(s=>s.id===drag.id),{x,y});
-  else setFrame(state.project.people.find(p=>p.id===drag.id),state.positionEdit.beat,x,y,state.transition);
+  setFrame(state.project.people.find(p=>p.id===drag.id),state.positionEdit.beat,x,y,state.transition);
   drag.el.setAttribute('transform',`translate(${x*40} ${y*40})`);
 });
-document.addEventListener('pointerup',()=>{
+document.addEventListener('pointerup',event=>{
   if(!drag)return;const d=drag;drag=null;
+  if(d.type==='marquee'){
+    const matrix=d.svg.getScreenCTM(),point=matrix?new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse()):{x:d.startX,y:d.startY};d.el.remove();
+    const ids=d.moved?stationsInRect(state.project,d.startX/40,d.startY/40,point.x/40,point.y/40):[];
+    state.selectedStations=d.shift?[...new Set([...state.selectedStations,...ids])]:ids;state.selectedStation=state.selectedStations.at(-1)||'';renderMain();return;
+  }
   if(d.type==='station'&&state.tab==='setup')state.selectedStation=d.id;
   if(d.moved){
     if(d.type==='person'){state.positionEdit.dirty=true;renderMain();}
     else markChanged(d.before);
   }
-  else if(d.type==='station'&&d.editable)stationEditor(d.id);
-  else if(d.type==='station'&&state.tab==='setup')renderMain();
+  else if(d.type==='station'&&state.tab==='setup'){if(!d.editable)state.selectedStations=[d.id];renderMain();}
   else if(d.type==='person'&&!state.positionEdit){state.person=state.person===d.id?'':d.id;renderMain();}
 });
 function cancelDrag(){
-  if(drag){state.project=drag.before;drag=null;renderMain();}
+  if(drag){if(drag.type==='marquee')drag.el.remove();else state.project=drag.before;drag=null;renderMain();}
 }
 document.addEventListener('pointercancel',cancelDrag);
 window.addEventListener('blur',cancelDrag);

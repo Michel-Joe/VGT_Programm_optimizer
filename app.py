@@ -85,7 +85,8 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as error:
                 return self.respond(400, {"error": str(error)})
         allowed = {"/": "index.html", "/app.js": "app.js", "/domain.js": "domain.js", "/style.css": "style.css", "/writer.js": "writer.js", "/writer.css": "writer.css", "/exercise.js": "exercise.js"}
-        allowed.update({"/overview.js": "overview.js", "/equipment.js": "equipment.js"})
+        allowed.update({"/overview.js": "overview.js", "/equipment.js": "equipment.js",
+                        "/sidepost.js": "sidepost.js", "/layout_selection.js": "layout_selection.js"})
         if url not in allowed:
             return self.respond(404, {"error": "Nicht gefunden"})
         path = ROOT / "static" / allowed[url]

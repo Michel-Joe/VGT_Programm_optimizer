@@ -178,6 +178,10 @@ def validate_project(p):
         if "sequence" in a: string(a["sequence"], "Elementfolge")
         if a.get("kind") not in ["apparatus", "side", "travel", "pose"]: fail("Unbekannte Aktionsart.")
         cues(a.get("cues"), a["length"])
+        for cue in a["cues"]:
+            if "station_id" in cue:
+                string(cue["station_id"], "Schritt-Zielgerät", 100)
+                if cue["station_id"] and cue["station_id"] not in ids["stations"]: fail("Zielgerät eines Nebenpostenschritts fehlt.")
         elements(a.get("elements"))
     obj(p.get("checklist"))
     for k in ["music", "paths", "formations", "safety", "material"]:

@@ -2,6 +2,7 @@
 from io import BytesIO
 from pathlib import Path
 from html import escape
+import re
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4
@@ -63,7 +64,7 @@ def export_program(project, person_id=""):
         if index:
             flow.append(PageBreak())
         flow += [para(person["name"], "title"), para(project["name"] + " | " + project["club"], "body"),
-                 para("Musikzeiten sind aus BPM und Musikversatz berechnet. Schlagzahlen in der Elementfolge gelten ab deinem eigenen Übungsbeginn. Zeilen ohne Zahl haben keinen festgelegten Schlag.", "small"),
+                 para("Musikzeiten sind aus BPM und Musikversatz berechnet. Schlagzahlen in Element- und Nebenpostenfolgen gelten ab deinem eigenen Einsatzbeginn. Zeilen ohne Zahl haben keinen festgelegten Schlag.", "small"),
                  HRFlowable(width="100%", thickness=1, color=green)]
         actions = [participant_action(a, person["id"]) for a in project["actions"] if person["id"] in a["people"]]
         actions.sort(key=lambda a: starts[a["section_id"]][0] + a["start"])
@@ -80,7 +81,17 @@ def export_program(project, person_id=""):
                           f"Gerät: {stations.get(a['station_id'], 'Freie Fläche')} | Chef: {names.get(a.get('leader_id'), 'Noch offen')}\n"
                           f"Mit: {mates}\nAbschnitt: {s['name']} | Dein Start im Abschnitt: {a['start']+1:g}", "meta")]
             sequence = a.get("sequence")
-            if sequence is None:
+            if a["kind"] == "side":
+                timed = [f"{c['beat']+1:g} {c['text']}" +
+                         (f" | Ziel: {stations[c['station_id']]}" if c.get("station_id") in stations else "")
+                         for c in sorted(a["cues"], key=lambda c: c["beat"])]
+                if not timed:
+                    timed = [line.strip() for line in (sequence or "").splitlines()
+                             if re.match(r"^\s*\d+(?:[.,]\d+)?(?:\s*:\s*|\s+).*", line)]
+                extra = [line for line in (sequence or "").splitlines()
+                         if line.strip() and not re.match(r"^\s*\d+(?:[.,]\d+)?(?:\s*:\s*|\s+).*", line)]
+                sequence = "\n".join(timed + extra)
+            elif sequence is None:
                 sequence = "\n".join(f"{c['beat']+1:g} {c['text']}" for c in a["cues"])
             flow.extend(para(line or " ", "sequence") for line in (sequence or "Noch keine Elementfolge erfasst.").splitlines())
             if a["note"]:

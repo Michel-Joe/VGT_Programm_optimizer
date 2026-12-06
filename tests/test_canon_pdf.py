@@ -85,6 +85,23 @@ class CanonTests(unittest.TestCase):
         Path("tmp/pdfs").mkdir(parents=True, exist_ok=True)
         Path("tmp/pdfs/langtest.pdf").write_bytes(pdf)
 
+    def test_side_post_steps_and_locations_in_personal_pdf(self):
+        p = fixture()
+        a = p["actions"][0]
+        a.update(kind="side", title="Abgang", section_id=p["sections"][1]["id"],
+                 start=0, length=4, sequence="1 Landung\n2 Hände\nFreier Hinweis",
+                 cues=[{"beat": 0, "text": "Landung", "station_id": "mat_thin"},
+                       {"beat": 1, "text": "Hände", "station_id": "box"}],
+                 elements=[])
+        validate_project(p)
+        text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(export_program(p, "p2"))).pages)
+        for expected in ["Abgang", "1 Landung", "Ziel: mat_thin", "2 Hände", "Ziel: box", "Freier Hinweis", "Schlag 13"]:
+            self.assertIn(expected, text)
+        broken = copy.deepcopy(p)
+        broken["actions"][0]["cues"][0]["station_id"] = "missing"
+        with self.assertRaises(ValueError):
+            validate_project(broken)
+
 
 if __name__ == "__main__":
     unittest.main()
